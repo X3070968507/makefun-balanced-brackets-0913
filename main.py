@@ -34,18 +34,28 @@ EXPECTED_CLOSER = {40: 41, 91: 93, 123: 125}  # ( -> )   [ -> ]   { -> }
 _BRACKETS = b"()[]{}"
 _DELETE_NON_BRACKETS = bytes(b for b in range(256) if b not in _BRACKETS)
 
+_TRUE = b"true\n"
+_FALSE = b"false\n"
+
 
 def line_is_balanced(line: bytes) -> bool:
     """Return True iff the brackets in one line nest properly."""
     brackets = line.translate(None, _DELETE_NON_BRACKETS)
+    # No brackets at all (empty or bracket-free line) is balanced.
+    if not brackets:
+        return True
     # An odd bracket count can never balance; skip the scan entirely.
-    if len(brackets) % 2:
+    if len(brackets) & 1:
         return False
+    # Iterative stack of expected closers; nesting can reach 10,800
+    # deep, far beyond comfortable recursion, so no recursion here.
+    # The scan exits at the first mismatched or unmatched closer.
     stack = []
     push = stack.append
     pop = stack.pop
+    expected = EXPECTED_CLOSER.get
     for byte in brackets:
-        closer = EXPECTED_CLOSER.get(byte)
+        closer = expected(byte)
         if closer is not None:
             push(closer)
         elif not stack or stack[-1] != byte:
@@ -57,17 +67,25 @@ def line_is_balanced(line: bytes) -> bool:
 
 def solve(data: bytes) -> bytes:
     """Map raw input-file bytes to raw output-file bytes."""
+    if not data:
+        # The brief guarantees LF-terminated lines, so an empty file
+        # should not occur; if it does, there are no lines and the
+        # output is empty rather than a fabricated verdict.
+        return b""
     # Every line ends with LF, so splitting on LF yields one extra
     # empty piece after the final LF; drop exactly that one piece.
     # e.g. b"a\n\n" -> [b"a", b""], b"\n" -> [b""].
     lines = data.split(b"\n")
-    if lines and lines[-1] == b"":
+    if lines[-1] == b"":
         lines.pop()
-    verdicts = [b"true" if line_is_balanced(line) else b"false"
-                for line in lines]
-    if not verdicts:
-        return b""
-    return b"\n".join(verdicts) + b"\n"
+    # Append verdicts into one bytearray: with up to 500,000 lines
+    # this avoids building and joining a half-million-item list.
+    out = bytearray()
+    extend = out.extend
+    balanced = line_is_balanced
+    for line in lines:
+        extend(_TRUE if balanced(line) else _FALSE)
+    return bytes(out)
 
 
 def main() -> None:
